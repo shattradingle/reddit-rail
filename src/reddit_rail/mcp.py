@@ -86,7 +86,6 @@ _TOOL_ERRORS = (
     sqlite3.Error,
     ValueError,
     TypeError,
-    KeyError,
     RuntimeError,
 )
 
@@ -221,7 +220,7 @@ def _handle_tools_call(req: dict[str, Any], rid: Any) -> dict[str, Any]:
         arguments = {}
     if not isinstance(arguments, dict):
         return _rpc_error(rid, -32602, "invalid arguments")
-    handler = HANDLERS.get(name)
+    handler = HANDLERS.get(name) if isinstance(name, str) else None
     if not handler:
         return _rpc_error(rid, -32602, f"unknown tool: {name}")
     try:

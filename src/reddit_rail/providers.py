@@ -192,14 +192,11 @@ def _query_arctic(sub: str, query: str, limit: int, sort: str, tries: int) -> li
     url = f"{config.ARCTIC}/posts/search?{urllib.parse.urlencode(params)}"
     err = "no attempt"
     for attempt in range(tries):
-        try:
-            data = _decode_json_response(get(url, "arctic-shift"), "arctic-shift")
-        except FetchError as fetch_err:
-            raise FetchError(fetch_err.code, fetch_err.body) from fetch_err
+        data = _decode_json_response(get(url, "arctic-shift"), "arctic-shift")
         err = str(data.get("error") or "")
         if not err:
             return _data_rows(data)
-        if "imeout" not in err:
+        if "timeout" not in err.lower():
             raise FetchError(422, err)
         _sleep(1.0 * (attempt + 1))
     raise FetchError(422, err)
@@ -276,7 +273,7 @@ def _parse_rss_entries(root: ET.Element, sub: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for entry in root.findall(f"{config.ATOM}entry"):
         link = entry.find(f"{config.ATOM}link")
-        href = link.get("href") if link is not None else ""
+        href = (link.get("href") or "") if link is not None else ""
         match = re.search(r"/comments/([a-z0-9]+)/", href)
         if not match:
             continue
