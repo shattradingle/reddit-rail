@@ -10,7 +10,7 @@ import pytest
 from reddit_rail import mcp
 
 
-@pytest.mark.parametrize("payload", [[], 123, "hello", None, True])
+@pytest.mark.parametrize("payload", [[], 123, "x", "hello", None, True])
 def test_mcp_handle_rejects_non_object_json_rpc(payload):
     resp = mcp.handle(payload)
     assert resp == {
@@ -46,9 +46,13 @@ def test_mcp_tools_call_rejects_non_dict_arguments():
 
 
 def test_mcp_serve_handles_non_object_json_line():
-    stdin = io.StringIO('[]\n123\n"text"\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+    stdin = io.StringIO('[]\n123\n"x"\n{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
     stdout = io.StringIO()
     assert mcp.serve(stdin, stdout) == 0
     responses = [json.loads(line) for line in stdout.getvalue().splitlines()]
     assert [r["error"]["code"] for r in responses[:3]] == [-32600, -32600, -32600]
     assert responses[3]["result"] == {}
+
+
+def test_mcp_thread_rejects_unparseable_ref_without_network():
+    assert "Cannot parse" in mcp.tool_thread("!!!")

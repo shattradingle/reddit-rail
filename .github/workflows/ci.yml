@@ -26,5 +26,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: install
         run: python -m pip install -e ".[dev]"
+      - name: lint
+        run: |
+          ruff check src tests
+          ruff format --check src tests
       - name: tests
-        run: python -m pytest -q
+        run: python -m pytest -v
