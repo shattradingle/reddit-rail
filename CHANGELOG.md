@@ -2,27 +2,45 @@
 
 All notable changes to reddit-rail. Dates are UTC.
 
-## 2.0.0 — 2026-11-21
+## Unreleased
 
-The version that became a package instead of a file in someone's `~/.local/bin`.
+- Split the monolithic `rail.py` into `config`, `providers`, `cache`, `search`,
+  `formatters`, `commands`, and `cli`. `rail.py` remains a small compatibility facade.
+- Initialize the SQLite schema once per database path instead of running it on every
+  read and write.
+- Wire `--comment-pool` to the number of comment pages fetched by `ask`. Remove the
+  unused `--workers` flag and the ignored `--live` flag, so no CLI flag is silently
+  ignored.
+- Parse provider and cache data defensively and log every handled provider failure.
+- Add `ruff` configuration and run `ruff check`, `ruff format --check`, and `pytest -v`
+  in CI.
+- Tests now cover malformed JSON-RPC payloads, SQLite initialization and deduplication,
+  the comment pool, provider retries and fallbacks, and a real import check that proves
+  no state is created under `XDG_STATE_HOME`.
+- Remove personal subreddit defaults and demo artifacts. The default list is now a
+  neutral software, infrastructure, and data set.
 
-- **MCP server.** `reddit mcp` exposes `reddit_ask`, `reddit_search` and `reddit_thread`
-  over stdio, sharing the CLI's cache.
-- **`reddit ask`.** Search, open the top threads, return the highest-scoring comments
+## 2.0.0 - 2026-11-21
+
+The version that became a package rather than a single script.
+
+- MCP server. `reddit mcp` exposes `reddit_ask`, `reddit_search` and `reddit_thread`
+  over stdio, sharing the CLI cache.
+- `reddit ask`. Search, open the top threads, return the highest-scoring comments
   verbatim with score and permalink. Bots and promo replies are filtered out.
-- **Live by default.** `reddit search` now tops the corpus up from the archive unless
-  `--offline` is passed. The old opt-in `--live` flag is gone (still accepted, ignored).
-- **Comment cache.** Threads are stored as JSON as well as rendered markdown, so `ask`
+- Live by default. `reddit search` tops the corpus up from the archive unless
+  `--offline` is passed.
+- Comment cache. Threads are stored as JSON as well as rendered markdown, so `ask`
   and `thread` never fetch the same thread twice.
-- **Hard deadlines.** `--deadline` is now a real wall: every sleep inside the HTTP layer
-  is clamped to it, so a throttled archive cannot hang a command.
-- **JSON everywhere.** `thread` and `sub` gained `--json`; `search` and `ask` already had it.
-- **41 offline tests** across the CLI, cache, ranking, quote selection and MCP protocol.
-- Packaging: `pip install .`, `pipx install git+…`, `uvx --from git+…`, console script
-  `reddit` (plus `reddit-rail`). No runtime dependencies, Python 3.10+.
-- CI on Linux, macOS and Windows, Python 3.10–3.13.
+- Hard deadlines. `--deadline` is a real wall: every sleep inside the HTTP layer is
+  clamped to it, so a throttled archive cannot hang a command.
+- JSON output. `thread` and `sub` gained `--json`; `search` and `ask` already had it.
+- Offline tests across the CLI, cache, ranking, quote selection and MCP protocol.
+- Packaging: `pip install .`, `pipx install git+...`, `uvx --from git+...`, console
+  scripts `reddit` and `reddit-rail`. No runtime dependencies, Python 3.10 or newer.
+- CI on Linux, macOS and Windows, Python 3.10 to 3.13.
 
-## 1.0.0 — 2026-11-06
+## 1.0.0 - 2026-11-06
 
 First working version, for one machine.
 
