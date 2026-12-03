@@ -5,8 +5,9 @@ Public surface:
     reddit_rail.__version__
 """
 
-__version__ = "2.0.0"
+from __future__ import annotations
 
-from .rail import main  # noqa: E402
+from .cli import main
+from .config import __version__
 
-__all__ = ["main", "__version__"]
+__all__ = ["__version__", "main"]

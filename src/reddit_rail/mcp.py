@@ -8,14 +8,12 @@ line-delimited JSON-RPC on stdin/stdout, sharing the CLI's SQLite cache.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import json
 import sqlite3
 import sys
 from typing import Any
 
-from . import rail
+from . import cache, config, formatters, providers, search
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -83,7 +81,7 @@ TOOLS = [
 ]
 
 _TOOL_ERRORS = (
-    rail.FetchError,
+    providers.FetchError,
     OSError,
     sqlite3.Error,
     ValueError,
@@ -93,18 +91,8 @@ _TOOL_ERRORS = (
 )
 
 
-class _Args:
-    """Attribute bag shaped like the argparse namespace the cmd_* functions take."""
-
-    def __init__(self, **kw: Any) -> None:
-        self.__dict__.update(kw)
-
-
-def _capture(fn, **kw: Any) -> tuple[str, int]:
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        code = fn(_Args(**kw))
-    return buf.getvalue().strip(), code
+def _resolve_subs(subs: str | None) -> list[str]:
+    return config.register_subs([subs]) if subs else config.default_subs(priority=True)
 
 
 def tool_ask(
@@ -114,23 +102,22 @@ def tool_ask(
     quotes: int = 5,
     comment_pool: int = 120,
 ) -> str:
-    text, _ = _capture(
-        rail.cmd_ask,
-        question=str(question).split(),
-        subs=subs,
+    result = search.ask_question(
+        _resolve_subs(subs),
+        str(question),
         threads=int(threads),
         quotes=int(quotes),
         comment_pool=int(comment_pool),
-        window="all",
-        budget=12,
-        deadline=90.0,
-        fresh=6.0,
         thread_age_h=72.0,
         offline=False,
-        json=False,
-        out=None,
+        budget=12,
+        deadline=90.0,
+        window="all",
+        fresh=6.0,
     )
-    return text or "No quotes found. The archive window may be shut; try again in a minute."
+    if not result["threads"]:
+        return "No quotes found. The archive window may be shut; try again in a minute."
+    return formatters.format_ask_md(result)
 
 
 def tool_search(
@@ -139,11 +126,8 @@ def tool_search(
     limit: int = 15,
     window: str = "all",
 ) -> str:
-    subs_ = (
-        rail.register_subs(str(subs).split(",")) if subs else rail.default_subs(priority=True)
-    )
-    s = rail.collect_search(
-        subs_,
+    summary = search.collect_search(
+        _resolve_subs(subs),
         [str(query)],
         live=True,
         budget=8,
@@ -151,53 +135,46 @@ def tool_search(
         window=window,
         limit=int(limit),
     )
-    lines = [f"## reddit: {query}", rail.search_line(s), ""]
-    if not s["results"]:
-        return "\n".join(lines + ["No threads found. Try broader words, or name the subreddit."])
-    for r in s["results"]:
-        lines.append(
-            f"- **{r.get('title', '').strip()}** — r/{r.get('subreddit')} · "
-            f"{rail.iso(r.get('created_utc'))} · {r.get('score', 0)}pts · "
-            f"{r.get('num_comments', 0)}c"
-        )
-        lines.append(f"  {rail.url_of(r)}")
-    return "\n".join(lines)
+    text = formatters.format_search_md(summary, [str(query)])
+    if summary["results"]:
+        return text
+    return text + "\n\nNo threads found. Try broader words, or name the subreddit."
 
 
 def tool_thread(ref: str, limit: int = 60) -> str:
-    pid = rail.parse_ref(str(ref))
+    pid = config.parse_ref(str(ref))
     if not pid:
         return f"Cannot parse a Reddit post id from {ref!r}."
-    cached = rail.cached_thread(pid)
+    cached = cache.cached_thread(pid)
     if cached:
         return cached
     try:
-        post = rail.arctic_post(pid)
-    except rail.FetchError as e:
-        return f"Fetch failed for {pid}: {e}"
+        post = providers.arctic_post(pid)
+    except providers.FetchError as err:
+        return f"Fetch failed for {pid}: {err}"
     if not post:
         return f"{pid} is not in the archive (too new or deleted)."
-    comments = rail.arctic_comments(pid)
-    md = rail.render_thread(post, comments, top=int(limit))
-    rail.cache_thread(pid, md)
-    return md
+    comments = providers.arctic_comments(pid)
+    markdown = formatters.render_thread(post, comments, top=int(limit))
+    cache.cache_thread(pid, markdown)
+    return markdown
 
 
 HANDLERS = {
-    "reddit_ask": lambda a: tool_ask(
-        a.get("question", ""),
-        a.get("subs"),
-        a.get("threads", 3),
-        a.get("quotes", 5),
-        a.get("comment_pool", 120),
+    "reddit_ask": lambda args: tool_ask(
+        args.get("question", ""),
+        args.get("subs"),
+        args.get("threads", 3),
+        args.get("quotes", 5),
+        args.get("comment_pool", 120),
     ),
-    "reddit_search": lambda a: tool_search(
-        a.get("query", ""),
-        a.get("subs"),
-        a.get("limit", 15),
-        a.get("window", "all"),
+    "reddit_search": lambda args: tool_search(
+        args.get("query", ""),
+        args.get("subs"),
+        args.get("limit", 15),
+        args.get("window", "all"),
     ),
-    "reddit_thread": lambda a: tool_thread(a.get("ref", ""), a.get("limit", 60)),
+    "reddit_thread": lambda args: tool_thread(args.get("ref", ""), args.get("limit", 60)),
 }
 
 
@@ -215,7 +192,7 @@ def _handle_initialize(_req: dict[str, Any], rid: Any) -> dict[str, Any]:
         {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "reddit-rail", "version": rail.__version__},
+            "serverInfo": {"name": "reddit-rail", "version": config.__version__},
         },
     )
 
@@ -239,20 +216,23 @@ def _handle_tools_call(req: dict[str, Any], rid: Any) -> dict[str, Any]:
     if not isinstance(params, dict):
         return _rpc_error(rid, -32602, "invalid params")
     name = params.get("name")
-    args = params.get("arguments")
-    if args is None:
-        args = {}
-    if not isinstance(args, dict):
+    arguments = params.get("arguments")
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
         return _rpc_error(rid, -32602, "invalid arguments")
-    fn = HANDLERS.get(name)
-    if not fn:
+    handler = HANDLERS.get(name)
+    if not handler:
         return _rpc_error(rid, -32602, f"unknown tool: {name}")
     try:
-        text = fn(args)
-    except _TOOL_ERRORS as e:
+        text = handler(arguments)
+    except _TOOL_ERRORS as err:
         return _rpc_ok(
             rid,
-            {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True},
+            {
+                "content": [{"type": "text", "text": f"{type(err).__name__}: {err}"}],
+                "isError": True,
+            },
         )
     return _rpc_ok(rid, {"content": [{"type": "text", "text": text}], "isError": False})
 
