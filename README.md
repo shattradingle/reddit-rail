@@ -20,7 +20,7 @@ $ reddit thread 1e5p300
 
 ```console
 $ uvx --from git+https://github.com/shattradingle/reddit-rail reddit --version
-reddit-rail 2.0.0
+reddit-rail 2.1.0
 
 $ uvx --from git+https://github.com/shattradingle/reddit-rail reddit search "index bloat" --subs PostgreSQL --limit 3
 ```
