@@ -69,7 +69,7 @@ def test_version_flag(capsys):
     with pytest.raises(SystemExit) as raised:
         cli.main(["--version"])
     assert raised.value.code == 0
-    assert "reddit-rail 2.0.0" in capsys.readouterr().out
+    assert "reddit-rail 2.1.0" in capsys.readouterr().out
 
 
 def test_removed_workers_flag_is_rejected():

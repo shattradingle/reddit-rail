@@ -68,14 +68,11 @@ def rank(
 def _top_up(
     sub: str, query: str, window: str
 ) -> tuple[list[dict[str, Any]] | None, providers.FetchError | None]:
-    """Fetch one sub live, falling back to RSS when the archive refuses."""
+    """Fetch one sub live from Arctic Shift (native Reddit RSS was discontinued 2026-11-13)."""
     try:
         rows = providers.arctic_posts(sub, query, limit=100)
     except providers.FetchError as arctic_err:
-        try:
-            rows = providers.rss_search(sub, query, window)
-        except providers.FetchError:
-            return None, arctic_err
+        return None, arctic_err
     cache.cache_posts(rows)
     cache.mark_seen(sub)
     return rows, None

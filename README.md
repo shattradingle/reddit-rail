@@ -107,6 +107,7 @@ environment variables, no configuration you have to write.
 | --- | --- |
 | `reddit search "q"` | keyword search, fanned out over the curated sub list |
 | `reddit ask "q"` | search, open the top threads, return the best comments verbatim |
+| `reddit pain` | find recent, unsolved, non-promo pain posts verified via `/posts/ids` & `/comments/tree` |
 | `reddit thread <url or id>` | one thread: post plus comments, nested with scores |
 | `reddit sub <name>` | the newest posts in one sub |
 | `reddit warm` | fetch the stalest subs into the local corpus (run it on a timer) |

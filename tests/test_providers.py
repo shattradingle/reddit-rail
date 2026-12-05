@@ -92,32 +92,62 @@ def test_arctic_comments_pages_and_dedupes(monkeypatch):
     assert [comment["id"] for comment in comments] == ["c1", "c2", "c3"]
 
 
-def test_rss_search_parses_atom_entries(tmp_state, monkeypatch):
-    xml = (
-        '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
-        "<title>Thread title</title>"
-        '<link href="https://www.reddit.com/r/linux/comments/abc/t/"/>'
-        "</entry></feed>"
+def test_note_reset_ignores_normal_200_with_remaining_quota(tmp_state):
+    secs = providers._note_reset(
+        "arctic-shift", {"x-ratelimit-remaining": "15", "x-ratelimit-reset": "30"}
     )
-    monkeypatch.setattr(providers, "get", lambda *args, **kwargs: xml)
-    rows = providers.rss_search("linux", "test")
-    assert rows[0]["id"] == "abc"
-    assert rows[0]["subreddit"] == "linux"
-    assert rows[0]["_via"] == "rss"
+    assert secs == 0
+    assert not config.COOLDOWN_PATH.exists()
 
 
-def test_rss_search_rejects_malformed_xml(tmp_state, monkeypatch):
-    monkeypatch.setattr(providers, "get", lambda *args, **kwargs: "<feed><entry>")
-    with pytest.raises(providers.FetchError) as raised:
-        providers.rss_search("linux", "test")
-    assert "malformed RSS" in raised.value.body
+def test_note_reset_persists_when_remaining_zero_and_merges(tmp_state):
+    config.atomic_write(config.COOLDOWN_PATH, json.dumps({"other": 9999999999}))
+    secs = providers._note_reset(
+        "arctic-shift", {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "25"}
+    )
+    assert secs == 25
+    saved = config.load_json(config.COOLDOWN_PATH, {})
+    assert saved["other"] == 9999999999
+    assert saved["arctic-shift"] > config.now_utc()
 
 
-def test_rss_search_respects_persisted_cooldown(tmp_state):
-    config.atomic_write(config.COOLDOWN_PATH, json.dumps({"rss": config.now_utc() + 300}))
-    with pytest.raises(providers.FetchError) as raised:
-        providers.rss_search("linux", "test")
-    assert raised.value.code == 429
+def test_note_reset_persists_on_force_429(tmp_state):
+    secs = providers._note_reset("arctic-shift", {"x-ratelimit-reset": "15"}, force=True)
+    assert secs == 15
+    saved = config.load_json(config.COOLDOWN_PATH, {})
+    assert "arctic-shift" in saved
+
+
+def test_arctic_posts_by_ids_and_comments_tree(monkeypatch):
+    def fake_get(url, provider, **kwargs):
+        if "/posts/ids" in url:
+            return json.dumps({"data": [{"id": "p1"}, {"id": "p2"}]})
+        if "/comments/tree" in url:
+            return json.dumps({"data": [{"id": "c1", "body": "hello"}]})
+        return json.dumps({"data": []})
+
+    monkeypatch.setattr(providers, "get", fake_get)
+    posts = providers.arctic_posts_by_ids(["p1", "p2"])
+    assert [p["id"] for p in posts] == ["p1", "p2"]
+    tree = providers.arctic_comments_tree("p1")
+    assert tree[0]["id"] == "c1"
+
+
+def test_is_thread_fresh(monkeypatch):
+    now = config.now_utc()
+    monkeypatch.setattr(
+        providers,
+        "arctic_post",
+        lambda pid: {"id": pid, "author": "alice", "created_utc": now - 3600},
+    )
+    assert providers.is_thread_fresh("p1", max_age_hours=24.0) is True
+    assert providers.is_thread_fresh("p1", max_age_hours=0.5) is False
+    monkeypatch.setattr(
+        providers,
+        "arctic_post",
+        lambda pid: {"id": pid, "author": "[deleted]", "created_utc": now - 100},
+    )
+    assert providers.is_thread_fresh("p1") is False
 
 
 def test_http_get_wraps_timeout_and_retries(monkeypatch):
@@ -155,7 +185,7 @@ def test_http_get_does_not_retry_on_404(monkeypatch):
     assert raised.value.code == 404
 
 
-def test_collect_search_falls_back_to_rss(tmp_state, monkeypatch):
+def test_collect_search_reports_arctic_failing(tmp_state, monkeypatch):
     monkeypatch.setattr(cache, "cached_posts_for", lambda sub, query: [])
     monkeypatch.setattr(cache, "seen_age_h", lambda sub: None)
 
@@ -163,11 +193,10 @@ def test_collect_search_falls_back_to_rss(tmp_state, monkeypatch):
         raise providers.FetchError(422, "Timeout. Maybe slow down a bit")
 
     monkeypatch.setattr(providers, "arctic_posts", arctic_fails)
-    monkeypatch.setattr(providers, "rss_search", lambda *args, **kwargs: [_post()])
     summary = search.collect_search(["PostgreSQL"], ["index bloat"], live=True)
-    assert summary["failed"] == []
-    assert summary["fetched"] == 1
-    assert summary["results"][0]["id"] == "abc1"
+    assert summary["failed"] == ["PostgreSQL"]
+    assert summary["requests"] == 1
+    assert summary["results"] == []
 
 
 def test_collect_search_reports_both_providers_failing(tmp_state, monkeypatch):
@@ -177,11 +206,7 @@ def test_collect_search_reports_both_providers_failing(tmp_state, monkeypatch):
     def arctic_fails(*args, **kwargs):
         raise providers.FetchError(429, "locked")
 
-    def rss_fails(*args, **kwargs):
-        raise providers.FetchError(429, "locked")
-
     monkeypatch.setattr(providers, "arctic_posts", arctic_fails)
-    monkeypatch.setattr(providers, "rss_search", rss_fails)
     summary = search.collect_search(["PostgreSQL"], ["index bloat"], live=True)
     assert summary["failed"] == ["PostgreSQL"]
     assert summary["requests"] == 1
@@ -195,11 +220,7 @@ def test_collect_search_stops_when_the_window_is_closed(tmp_state, monkeypatch):
     def arctic_fails(*args, **kwargs):
         raise providers.FetchError(429, "locked")
 
-    def rss_fails(*args, **kwargs):
-        raise providers.FetchError(429, "locked")
-
     monkeypatch.setattr(providers, "arctic_posts", arctic_fails)
-    monkeypatch.setattr(providers, "rss_search", rss_fails)
     summary = search.collect_search(["PostgreSQL", "linux"], ["index bloat"], live=True)
     assert summary["requests"] == 1
     assert summary["failed"] == ["PostgreSQL"]

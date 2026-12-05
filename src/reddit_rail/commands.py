@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import cache, config, formatters, providers, search
+from . import cache, config, formatters, pain, providers, search
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -182,10 +182,38 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return 0 if result["threads"] else 1
 
 
+def cmd_pain(args: argparse.Namespace) -> int:
+    subs = [s.strip() for s in args.subs.split(",") if s.strip()] if args.subs else None
+    rows = pain.find_unsolved_pain(
+        subs=subs,
+        hours=args.hours,
+        limit=args.limit,
+        max_comments=args.max_comments,
+    )
+    if args.json:
+        out = json.dumps({"count": len(rows), "posts": rows}, indent=2)
+    elif not rows:
+        out = "no unsolved pain posts found."
+    else:
+        lines = []
+        for r in rows:
+            sub = r.get("subreddit", "?")
+            sc = r.get("pain_score", 0)
+            age = r.get("age_hours", 0)
+            cmts = r.get("verified_comments", r.get("num_comments", 0))
+            title = (r.get("title") or "").strip()
+            pid = r.get("id", "")
+            lines.append(f"[{sc}] r/{sub} ({age}h, {cmts}c) {title} -> https://reddit.com/comments/{pid}")
+        out = "\n".join(lines)
+    print(out)
+    if args.out:
+        config.atomic_write(Path(args.out), out + "\n")
+    return 0 if rows else 1
+
+
 def cmd_probe(_args: argparse.Namespace) -> int:
     checks = [
         ("arctic-shift", lambda: providers.arctic_post(config.PROBE_POST_ID)),
-        ("reddit-rss", lambda: providers.rss_search("linux", "test", "week")),
     ]
     results = [providers.probe_one(name, check) for name, check in checks]
     print(f"{'provider':<14} {'status':<6} detail")
@@ -197,7 +225,7 @@ def cmd_probe(_args: argparse.Namespace) -> int:
         f"{len(config.default_subs())} subs in the fan-out list, cache at {config.CACHE_DIR}"
     )
     if not core:
-        print("arctic-shift is down; the RSS fallback is rate-limited. Try again in a few minutes.")
+        print("arctic-shift is down. Try again in a few minutes.")
     cache.write_status(
         "probe",
         core,

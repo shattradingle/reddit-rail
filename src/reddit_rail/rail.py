@@ -80,7 +80,6 @@ from .providers import (
     arctic_posts,
     get,
     probe_one,
-    rss_search,
     set_deadline,
 )
 from .search import (
@@ -160,7 +159,6 @@ __all__ = [
     "rank",
     "register_subs",
     "render_thread",
-    "rss_search",
     "search_line",
     "select_subs",
     "seen_age_h",

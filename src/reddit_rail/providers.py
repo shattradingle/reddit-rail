@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import random
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
 from typing import Any
 
 from . import config
@@ -77,8 +76,17 @@ def _pace() -> None:
         _LAST_CALL[0] = time.time()
 
 
-def _note_reset(provider: str, headers: Any, default: int = 0) -> int:
-    """Persist x-ratelimit-reset so separate processes respect the rolling window."""
+def _note_reset(provider: str, headers: Any, default: int = 0, force: bool = False) -> int:
+    """Persist x-ratelimit-reset only on 429 (force=True) or when remaining == 0."""
+    if not force:
+        raw_rem = headers.get("x-ratelimit-remaining") if headers else None
+        if raw_rem is None:
+            return 0
+        try:
+            if float(raw_rem) > 0:
+                return 0
+        except (TypeError, ValueError):
+            return 0
     secs = default
     raw_reset = headers.get("x-ratelimit-reset") if headers else None
     if raw_reset:
@@ -121,10 +129,10 @@ def _backoff_http_error(err: urllib.error.HTTPError, provider: str, attempt: int
     if err.code in (400, 403, 404):
         raise fetch_err
     if err.code == 429:
-        reset = _note_reset(provider, err.headers, default=20)
+        reset = _note_reset(provider, err.headers, default=20, force=True)
         _sleep(min(reset + 0.5, 45))
     elif provider == "arctic-shift" and err.code == 422:
-        _sleep(min(20 * (attempt + 1), 75))
+        _sleep(min(20 * (attempt + 1), 75) + random.uniform(0.5, 2.5))
     elif err.code in (500, 502, 503, 504, 520, 521, 522, 526, 422):
         _sleep(1.5 * (attempt + 1))
     else:
@@ -198,7 +206,7 @@ def _query_arctic(sub: str, query: str, limit: int, sort: str, tries: int) -> li
             return _data_rows(data)
         if "timeout" not in err.lower():
             raise FetchError(422, err)
-        _sleep(1.0 * (attempt + 1))
+        _sleep(1.0 * (attempt + 1) + random.uniform(0.2, 1.0))
     raise FetchError(422, err)
 
 
@@ -231,6 +239,44 @@ def arctic_post(post_id: str) -> dict[str, Any] | None:
     data = _decode_json_response(get(url, "arctic-shift"), "arctic-shift")
     rows = _data_rows(data)
     return rows[0] if rows else None
+
+
+def arctic_posts_by_ids(post_ids: list[str], batch_size: int = 50) -> list[dict[str, Any]]:
+    """Fetch multiple posts by ID from Arctic Shift /posts/ids in batches."""
+    out: list[dict[str, Any]] = []
+    clean = [pid.strip() for pid in post_ids if pid and pid.strip()]
+    for idx in range(0, len(clean), max(1, batch_size)):
+        batch = clean[idx : idx + max(1, batch_size)]
+        ids_param = ",".join(urllib.parse.quote(pid) for pid in batch)
+        url = f"{config.ARCTIC}/posts/ids?ids={ids_param}"
+        data = _decode_json_response(get(url, "arctic-shift"), "arctic-shift")
+        out.extend(_data_rows(data))
+    return out
+
+
+def arctic_comments_tree(link_id: str) -> list[dict[str, Any]]:
+    """Fetch a comment tree for a post via Arctic Shift /comments/tree."""
+    quoted_link = urllib.parse.quote(link_id)
+    url = f"{config.ARCTIC}/comments/tree?link_id={quoted_link}"
+    data = _decode_json_response(get(url, "arctic-shift"), "arctic-shift")
+    if data.get("error"):
+        raise FetchError(422, str(data.get("error")))
+    return _data_rows(data)
+
+
+def is_thread_fresh(post_id: str, max_age_hours: float = 72.0) -> bool:
+    """Return True if the post exists, is not deleted, and is within max_age_hours."""
+    post = arctic_post(post_id)
+    if not post:
+        return False
+    if post.get("is_robot_indexable") is False or post.get("removed_by_category"):
+        return False
+    if post.get("author") in ("", "[deleted]", "[removed]"):
+        return False
+    created = int(post.get("created_utc") or 0)
+    if created <= 0:
+        return False
+    return (config.now_utc() - created) <= max_age_hours * 3600
 
 
 def arctic_comments(
@@ -269,61 +315,6 @@ def arctic_comments(
     return out
 
 
-def _parse_rss_entries(root: ET.Element, sub: str) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for entry in root.findall(f"{config.ATOM}entry"):
-        link = entry.find(f"{config.ATOM}link")
-        href = (link.get("href") or "") if link is not None else ""
-        match = re.search(r"/comments/([a-z0-9]+)/", href)
-        if not match:
-            continue
-        out.append(
-            {
-                "id": match.group(1),
-                "subreddit": sub,
-                "title": (entry.findtext(f"{config.ATOM}title") or "").strip(),
-                "permalink": href,
-                "created_utc": 0,
-                "score": 0,
-                "num_comments": 0,
-                "selftext": "",
-                "_via": "rss",
-            }
-        )
-    return out
-
-
-def rss_search(
-    sub: str,
-    query: str,
-    window: str = "all",
-    limit: int = 100,
-) -> list[dict[str, Any]]:
-    """Fallback subreddit search via Reddit Atom RSS."""
-    cooldown = config.load_json(config.COOLDOWN_PATH, {})
-    if cooldown.get("rss", 0) > config.now_utc():
-        left = cooldown["rss"] - config.now_utc()
-        raise FetchError(429, f"rss cooling down for {left}s")
-    url = (
-        config.RSS.format(sub=urllib.parse.quote(sub))
-        + "?q="
-        + urllib.parse.quote(query)
-        + f"&restrict_sr=1&sort=relevance&t={window}&limit={min(limit, 100)}"
-    )
-    try:
-        body = get(url, "reddit-rss", tries=2, headers={"Accept": "application/rss+xml"})
-    except FetchError as err:
-        if err.code == 429:
-            cooldown["rss"] = config.now_utc() + 900
-            config.atomic_write(config.COOLDOWN_PATH, json.dumps(cooldown))
-        raise
-    try:
-        root = ET.fromstring(body)
-    except ET.ParseError as err:
-        raise FetchError(0, f"malformed RSS XML: {err}") from err
-    return _parse_rss_entries(root, sub)
-
-
 def probe_one(name: str, fn: Any) -> tuple[str, bool, str]:
     started = time.time()
     try:
@@ -331,5 +322,5 @@ def probe_one(name: str, fn: Any) -> tuple[str, bool, str]:
         return name, True, f"{(time.time() - started) * 1000:.0f}ms"
     except FetchError as err:
         return name, False, f"{err.code or 'ERR'} {err.body[:90]}"
-    except (OSError, json.JSONDecodeError, ET.ParseError, ValueError) as err:
+    except (OSError, json.JSONDecodeError, ValueError) as err:
         return name, False, str(err)[:90]

@@ -2,6 +2,19 @@
 
 All notable changes to reddit-rail. Dates are UTC.
 
+## 2.1.0 - 2026-12-05
+
+- **New `reddit pain` command** (`pain.find_unsolved_pain`): finds recent, unsolved,
+  non-promo pain posts using word-boundary pain/promo/solved regexes, bot/mod/deleted/removed
+  filtering, `pain_score` ranking, and Arctic Shift `/posts/ids` + `/comments/tree` verification.
+- **Arctic Shift rate-limit & timeout fixes** (`providers.py`):
+  - Only persist `x-ratelimit-reset` cooldowns on HTTP `429` or `x-ratelimit-remaining == 0`
+    (never on normal `200` responses).
+  - Add jittered backoff on Arctic Shift `422` timeout responses.
+  - Add `arctic_comments_tree`, `arctic_posts_by_ids`, and `is_thread_fresh`.
+- **Dead RSS fallback removed**: removed the discontinued Reddit native `.rss` fallback
+  (discontinued 2026-11-13) from `providers.py`, `search.py`, and `cmd_probe`.
+
 ## Unreleased
 
 - Split the monolithic `rail.py` into `config`, `providers`, `cache`, `search`,

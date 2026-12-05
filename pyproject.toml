@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reddit-rail"
-version = "2.0.0"
+version = "2.1.0"
 description = "Reddit research for your agent. Search threads and read whole comment trees. No login, no API key."
 readme = "README.md"
 requires-python = ">=3.10"

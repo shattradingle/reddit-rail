@@ -9,6 +9,7 @@ from . import cache, config, providers
 from .commands import (
     cmd_ask,
     cmd_mcp,
+    cmd_pain,
     cmd_probe,
     cmd_search,
     cmd_status,
@@ -87,6 +88,17 @@ def _add_ask_parser(sub: Any) -> None:
     parser.set_defaults(fn=cmd_ask)
 
 
+def _add_pain_parser(sub: Any) -> None:
+    parser = sub.add_parser("pain", help="find recent, unsolved pain posts")
+    parser.add_argument("--subs", help="comma list, overrides default pain subs")
+    parser.add_argument("--hours", type=float, default=48.0, help="max post age in hours")
+    parser.add_argument("--limit", type=int, default=15, help="max posts to return")
+    parser.add_argument("--max-comments", type=int, default=2, help="max non-bot comments")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--out")
+    parser.set_defaults(fn=cmd_pain)
+
+
 def _add_utility_parsers(sub: Any) -> None:
     mcp_parser = sub.add_parser("mcp", help="stdio MCP server")
     mcp_parser.set_defaults(fn=cmd_mcp)
@@ -111,6 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sub_parser(sub)
     _add_warm_parser(sub)
     _add_ask_parser(sub)
+    _add_pain_parser(sub)
     _add_utility_parsers(sub)
     return parser
 
