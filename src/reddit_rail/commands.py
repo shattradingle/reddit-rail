@@ -203,7 +203,9 @@ def cmd_pain(args: argparse.Namespace) -> int:
             cmts = r.get("verified_comments", r.get("num_comments", 0))
             title = (r.get("title") or "").strip()
             pid = r.get("id", "")
-            lines.append(f"[{sc}] r/{sub} ({age}h, {cmts}c) {title} -> https://reddit.com/comments/{pid}")
+            lines.append(
+                f"[{sc}] r/{sub} ({age}h, {cmts}c) {title} -> https://reddit.com/comments/{pid}"
+            )
         out = "\n".join(lines)
     print(out)
     if args.out:
